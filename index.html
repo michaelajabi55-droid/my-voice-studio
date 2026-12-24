@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My Voice Studio</title>
+<style>
+:root{color-scheme:light dark}
+body{font:17px/1.5 system-ui,sans-serif;max-width:34rem;margin:auto;padding:1.25rem}
+label{display:block;margin-top:1rem}
+input,select,textarea,button,audio,a.dl{box-sizing:border-box;width:100%;font:inherit;padding:.75rem;border-radius:10px}
+textarea{min-height:11rem}
+button,a.dl{display:block;margin-top:1rem;border:0;background:#1d5fd1;color:#fff;font-weight:600;text-align:center;text-decoration:none}
+audio{margin-top:1rem;padding:0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>My Voice Studio</h1>
+<label>Your Google API key <input id="key" type="password" autocomplete="off"></label>
+<button id="find">Find Nigerian voices</button>
+<label>Voice <select id="voice">
+<option value="Sulafat">Sulafat (warm)</option>
+<option value="Achird">Achird (friendly)</option>
+<option value="Kore">Kore (firm)</option>
+<option value="Charon">Charon (informative)</option>
+</select></label>
+<label>How it should speak <input id="style" value="warm, natural, conversational, Nigerian English accent"></label>
+<label>Your text <textarea id="text" placeholder="Can you read this for me?"></textarea></label>
+<p><strong id="left" role="status"></strong></p>
+<label>Your daily limit <input id="limit" type="number" min="1" value="10"></label>
+<button id="go">Create audio</button>
+<p id="msg" role="status"></p>
+<audio id="player" controls hidden></audio>
+<a id="dl" class="dl" download="my-audio.wav" hidden>Download audio</a>
+<script>
+const $=id=>document.getElementById(id);
+const API='https://generativelanguage.googleapis.com/v1beta/';
+const say=t=>$('msg').textContent=t;
+try{$('key').value=localStorage.getItem('gkey')||''}catch(e){}
+
+// Google's day restarts at midnight Pacific time
+const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Los_Angeles'});
+let mem={day:today(),used:0};
+function usage(){
+  try{mem=JSON.parse(localStorage.getItem('gused'))||mem}catch(e){}
+  if(mem.day!==today())mem={day:today(),used:0};
+  return mem;
+}
+function show(){
+  $('left').textContent='Remaining today: '+Math.max(0,$('limit').value-usage().used);
+}
+function count(){
+  const u=usage();u.used++;
+  try{localStorage.setItem('gused',JSON.stringify(u))}catch(e){}
+  show();
+}
+try{$('limit').value=localStorage.getItem('glimit')||10}catch(e){}
+$('limit').oninput=()=>{try{localStorage.setItem('glimit',$('limit').value)}catch(e){}show()};
+document.addEventListener('visibilitychange',show);
+show();
+
+async function call(path,body){
+  const key=$('key').value.trim();
+  if(!key)throw new Error('Paste your API key first.');
+  try{localStorage.setItem('gkey',key)}catch(e){}
+  const r=await fetch(API+path,{method:body?'POST':'GET',
+    headers:{'x-goog-api-key':key,'Content-Type':'application/json'},
+    body:body&&JSON.stringify(body)});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.error?.message||'Google returned error '+r.status);
+  return d;
+}
+
+$('find').onclick=async()=>{
+  say('Looking…');
+  try{
+    const list=(await call('voices?region_code=NG&page_size=100')).voices||[];
+    list.forEach(v=>$('voice').prepend(new Option(v.display_name+' ('+v.language_code+')',v.id)));
+    if(list.length)$('voice').selectedIndex=0;
+    say(list.length?'Found '+list.length+' Nigerian voices.':'No Nigerian voices listed. Use the other voices.');
+  }catch(e){say(e.message)}
+};
+
+$('go').onclick=async()=>{
+  const text=$('text').value.trim();
+  if(!text){say('Type some text first.');return}
+  $('go').disabled=true;say('Creating audio…');
+  try{
+    const part={text};
+    const style=$('style').value.trim();
+    if(style)part.speech_metadata={style};
+    const d=await call('models/gemini-3.8-flash-tts:generateContent',{
+      contents:[{role:'user',parts:[part]}],
+      generationConfig:{responseModalities:['AUDIO'],
+        speechConfig:{voiceConfig:{voice:$('voice').value}}}});
+    const data=d.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    count();
+    if(!data)throw new Error('No audio came back. Try again.');
+    const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+    URL.revokeObjectURL($('dl').href);
+    const url=URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));
+    $('player').src=$('dl').href=url;
+    $('player').hidden=$('dl').hidden=false;
+    say('Ready. Press play, then download if you like it.');
+  }catch(e){say(e.message)}
+  $('go').disabled=false;
+};
+</script>
+</body>
+</html>
